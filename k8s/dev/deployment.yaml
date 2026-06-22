@@ -1,0 +1,47 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: multi-env-demo
+  namespace: dev
+  labels:
+    app: multi-env-demo
+    env: dev
+spec:
+  replicas: 1                         # Dev: single replica is fine
+  selector:
+    matchLabels:
+      app: multi-env-demo
+  template:
+    metadata:
+      labels:
+        app: multi-env-demo
+        env: dev
+    spec:
+      containers:
+        - name: app
+          image: 905418056025.dkr.ecr.ap-south-1.amazonaws.com/multi-env-demo:dev-latest
+          ports:
+            - containerPort: 8080
+          env:
+            - name: APP_ENV
+              value: "dev"
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "250m"
+              memory: "256Mi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: multi-env-demo
+  namespace: dev
+spec:
+  selector:
+    app: multi-env-demo
+  ports:
+    - port: 80
+      targetPort: 8080
+  type: ClusterIP

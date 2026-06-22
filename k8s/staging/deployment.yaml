@@ -1,0 +1,47 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: multi-env-demo
+  namespace: staging
+  labels:
+    app: multi-env-demo
+    env: staging
+spec:
+  replicas: 2                         # Staging: 2 replicas to catch concurrency issues
+  selector:
+    matchLabels:
+      app: multi-env-demo
+  template:
+    metadata:
+      labels:
+        app: multi-env-demo
+        env: staging
+    spec:
+      containers:
+        - name: app
+          image: 905418056025.dkr.ecr.ap-south-1.amazonaws.com/multi-env-demo:staging-latest
+          ports:
+            - containerPort: 8080
+          env:
+            - name: APP_ENV
+              value: "staging"
+          resources:
+            requests:
+              cpu: "200m"
+              memory: "256Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: multi-env-demo
+  namespace: staging
+spec:
+  selector:
+    app: multi-env-demo
+  ports:
+    - port: 80
+      targetPort: 8080
+  type: ClusterIP

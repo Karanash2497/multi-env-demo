@@ -1,0 +1,47 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: multi-env-demo
+  namespace: prod
+  labels:
+    app: multi-env-demo
+    env: prod
+spec:
+  replicas: 3                         # Prod: 3 replicas for HA
+  selector:
+    matchLabels:
+      app: multi-env-demo
+  template:
+    metadata:
+      labels:
+        app: multi-env-demo
+        env: prod
+    spec:
+      containers:
+        - name: app
+          image: 905418056025.dkr.ecr.ap-south-1.amazonaws.com/multi-env-demo:prod-latest
+          ports:
+            - containerPort: 8080
+          env:
+            - name: APP_ENV
+              value: "prod"
+          resources:
+            requests:
+              cpu: "500m"
+              memory: "512Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1Gi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: multi-env-demo
+  namespace: prod
+spec:
+  selector:
+    app: multi-env-demo
+  ports:
+    - port: 80
+      targetPort: 8080
+  type: ClusterIP

@@ -1,0 +1,203 @@
+name: Multi-Environment Pipeline
+
+# ─── Triggers ────────────────────────────────────────────────────────────────
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:                  # Manual trigger from GitHub UI
+
+# ─── Global env vars ─────────────────────────────────────────────────────────
+env:
+  AWS_REGION: ap-south-1
+  ECR_REPOSITORY: multi-env-demo
+
+# ─────────────────────────────────────────────────────────────────────────────
+# JOB 1 — CI: Lint + Test
+# ─────────────────────────────────────────────────────────────────────────────
+jobs:
+  ci:
+    name: CI (Lint + Test)
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Lint
+        run: flake8 app/ tests/ --max-line-length=120
+
+      - name: Test
+        run: pytest tests/ -v --tb=short
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+
+  # ───────────────────────────────────────────────────────────────────────────
+  # JOB 2 — Deploy to DEV (auto, no approval needed)
+  # ───────────────────────────────────────────────────────────────────────────
+  deploy-dev:
+    name: Deploy → DEV
+    runs-on: ubuntu-latest
+    needs: ci                         # Runs only if CI passes
+    environment: dev                  # Links to GitHub Environment "dev"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id:     ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region:            ${{ env.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build & push DEV image
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+        run: |
+          docker build \
+            --build-arg APP_ENV=dev \
+            -t $ECR_REGISTRY/$ECR_REPOSITORY:dev-${{ github.sha }} \
+            -t $ECR_REGISTRY/$ECR_REPOSITORY:dev-latest \
+            .
+          docker push $ECR_REGISTRY/$ECR_REPOSITORY:dev-${{ github.sha }}
+          docker push $ECR_REGISTRY/$ECR_REPOSITORY:dev-latest
+          echo "✅ DEV image pushed: dev-${{ github.sha }}"
+
+      # In a real setup you'd run: kubectl apply -f k8s/dev/
+      - name: Simulate DEV deployment
+        run: |
+          echo "🚀 Deploying to DEV..."
+          echo "   Image tag : dev-${{ github.sha }}"
+          echo "   Replicas  : 1"
+          echo "   Namespace : dev"
+          echo "✅ DEV deployment complete"
+
+      - name: Write job summary
+        run: |
+          echo "## ✅ DEV Deployment" >> $GITHUB_STEP_SUMMARY
+          echo "| | |" >> $GITHUB_STEP_SUMMARY
+          echo "|---|---|" >> $GITHUB_STEP_SUMMARY
+          echo "| Image Tag | dev-${{ github.sha }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Replicas | 1 |" >> $GITHUB_STEP_SUMMARY
+          echo "| Triggered by | ${{ github.actor }} |" >> $GITHUB_STEP_SUMMARY
+
+  # ───────────────────────────────────────────────────────────────────────────
+  # JOB 3 — Deploy to STAGING (auto after DEV, no approval)
+  # ───────────────────────────────────────────────────────────────────────────
+  deploy-staging:
+    name: Deploy → STAGING
+    runs-on: ubuntu-latest
+    needs: deploy-dev                 # Runs only if DEV deploy passes
+    environment: staging              # Links to GitHub Environment "staging"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id:     ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region:            ${{ env.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build & push STAGING image
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+        run: |
+          docker build \
+            --build-arg APP_ENV=staging \
+            -t $ECR_REGISTRY/$ECR_REPOSITORY:staging-${{ github.sha }} \
+            -t $ECR_REGISTRY/$ECR_REPOSITORY:staging-latest \
+            .
+          docker push $ECR_REGISTRY/$ECR_REPOSITORY:staging-${{ github.sha }}
+          docker push $ECR_REGISTRY/$ECR_REPOSITORY:staging-latest
+          echo "✅ STAGING image pushed: staging-${{ github.sha }}"
+
+      - name: Simulate STAGING deployment
+        run: |
+          echo "🚀 Deploying to STAGING..."
+          echo "   Image tag : staging-${{ github.sha }}"
+          echo "   Replicas  : 2"
+          echo "   Namespace : staging"
+          echo "✅ STAGING deployment complete"
+
+      - name: Write job summary
+        run: |
+          echo "## ✅ STAGING Deployment" >> $GITHUB_STEP_SUMMARY
+          echo "| | |" >> $GITHUB_STEP_SUMMARY
+          echo "|---|---|" >> $GITHUB_STEP_SUMMARY
+          echo "| Image Tag | staging-${{ github.sha }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Replicas | 2 |" >> $GITHUB_STEP_SUMMARY
+          echo "| Triggered by | ${{ github.actor }} |" >> $GITHUB_STEP_SUMMARY
+
+  # ───────────────────────────────────────────────────────────────────────────
+  # JOB 4 — Deploy to PROD (requires manual approval)
+  # ───────────────────────────────────────────────────────────────────────────
+  deploy-prod:
+    name: Deploy → PROD
+    runs-on: ubuntu-latest
+    needs: deploy-staging             # Runs only if STAGING deploy passes
+    environment: prod                 # ← "prod" env has a required reviewer set in GitHub
+                                      #   Pipeline PAUSES here until someone approves
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id:     ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region:            ${{ env.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build & push PROD image
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+        run: |
+          docker build \
+            --build-arg APP_ENV=prod \
+            -t $ECR_REGISTRY/$ECR_REPOSITORY:prod-${{ github.sha }} \
+            -t $ECR_REGISTRY/$ECR_REPOSITORY:prod-latest \
+            -t $ECR_REGISTRY/$ECR_REPOSITORY:stable \
+            .
+          docker push $ECR_REGISTRY/$ECR_REPOSITORY:prod-${{ github.sha }}
+          docker push $ECR_REGISTRY/$ECR_REPOSITORY:prod-latest
+          docker push $ECR_REGISTRY/$ECR_REPOSITORY:stable
+          echo "✅ PROD image pushed: prod-${{ github.sha }}"
+
+      - name: Simulate PROD deployment
+        run: |
+          echo "🚀 Deploying to PROD..."
+          echo "   Image tag : prod-${{ github.sha }}"
+          echo "   Replicas  : 3"
+          echo "   Namespace : prod"
+          echo "✅ PROD deployment complete"
+
+      - name: Write job summary
+        run: |
+          echo "## ✅ PROD Deployment" >> $GITHUB_STEP_SUMMARY
+          echo "| | |" >> $GITHUB_STEP_SUMMARY
+          echo "|---|---|" >> $GITHUB_STEP_SUMMARY
+          echo "| Image Tag | prod-${{ github.sha }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Replicas | 3 |" >> $GITHUB_STEP_SUMMARY
+          echo "| Approved by | ${{ github.actor }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Stable tag | :stable |" >> $GITHUB_STEP_SUMMARY
